@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export OPENCODE_EXPERIMENTAL_LSP_TOOL=true
+export DAS_ROOT="${DAS_ROOT:-/root/daScript}"
+cd "$DAS_ROOT"
+
+is_runnable_compiler() {
+  local c="$1"
+  [[ -x "$c" ]] || return 1
+  # On Linux reject ELF binaries with unresolved shared libraries before OpenCode starts.
+  if command -v ldd >/dev/null 2>&1; then
+    if ldd "$c" >/tmp/opencode-daslang-ldd.$$ 2>/dev/null; then
+      if grep -q 'not found' /tmp/opencode-daslang-ldd.$$; then
+        rm -f /tmp/opencode-daslang-ldd.$$
+        return 1
+      fi
+    fi
+    rm -f /tmp/opencode-daslang-ldd.$$
+  fi
+  return 0
+}
+
+compiler="${DASLANG_BIN:-}"
+if [[ -n "$compiler" ]] && ! is_runnable_compiler "$compiler"; then
+  echo "DASLANG_BIN is not runnable: $compiler" >&2
+  exit 2
+fi
+if [[ -z "$compiler" ]]; then
+  for c in ./bin/Release/daslang ./bin/daslang ./build/daslang ./build/bin/daslang; do
+    if is_runnable_compiler "$c"; then compiler="$(readlink -f "$c")"; break; fi
+  done
+fi
+if [[ -z "$compiler" ]]; then
+  echo "No runnable daslang compiler found in $DAS_ROOT." >&2
+  echo "Build the checkout first (for example CMake target 'daslang'), or set DASLANG_BIN." >&2
+  exit 2
+fi
+export DASLANG_BIN="$compiler"
+export DASLANG_LSP_COMPILER="$compiler"
+
+# Deep-merged runtime config: always pins MCP/LSP to the verified compiler and enables
+# credential/session integrations only when their prerequisites are present.
+override="$(python3 - <<'PY'
+import json, os
+root=os.environ['DAS_ROOT']
+compiler=os.environ['DASLANG_BIN']
+mcp={
+  'daslang': {
+    'type':'local','command':[compiler,'utils/mcp/main.das'],
+    'cwd':root,'enabled':True,'timeout':120000
+  }
+}
+pat=os.environ.get('GITHUB_PERSONAL_ACCESS_TOKEN','')
+if pat:
+    mcp['github']={
+      'type':'remote','url':'https://api.githubcopilot.com/mcp/','enabled':True,
+      'oauth':False,'headers':{'Authorization':'Bearer '+pat},'timeout':30000
+    }
+if os.environ.get('DASHERD_SESSION_ID'):
+    mcp['dasherd']={
+      'type':'local','command':[compiler,'utils/internal/das-herd/mcp_main.das'],
+      'cwd':root,'enabled':True,'timeout':20000
+    }
+ctx=os.environ.get('CONTEXT7_API_KEY','')
+if ctx:
+    mcp['context7']={
+      'type':'remote','url':'https://mcp.context7.com/mcp','enabled':True,'oauth':False,
+      'headers':{'Authorization':'Bearer '+ctx},'timeout':20000
+    }
+print(json.dumps({
+  'mcp':mcp,
+  'lsp':{'daslang':{'initialization':{'compiler':compiler}}}
+}))
+PY
+)"
+export OPENCODE_CONFIG_CONTENT="$override"
+exec opencode "$@"

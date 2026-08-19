@@ -1,0 +1,84 @@
+---
+name: build-and-debug
+description: "Build flags, AOT build commands, exit-code/crash diagnosis"
+compatibility: "OpenCode 1.x+; daslang repository"
+---
+
+> **OpenCode adapter.** For repo-version-matched rules, read the first existing canonical source:
+> `skills/build_and_debug.md` or `skills/internal/build_and_debug.md`. The bundled body below is an offline fallback snapshot.
+> Translate any client-specific MCP/tool-discovery syntax in the canonical source to OpenCode-native
+> names (`daslang_<tool>`, `github_<tool>`) and call tools directly.
+
+
+# Build & Debug
+
+Repo-internal build, run, and crash-diagnostic reference. Read this when running `cmake`, debugging a `daslang` crash, flipping module flags, or tracking down an AOT hash mismatch. Day-to-day editing doesn't require it — only operations that touch the build system or runtime exit codes.
+
+The repo builds on **Windows, Linux, macOS, iOS, Android, and WASM** (CI runs the full matrix). Most commands below are platform-neutral. Where a platform detail differs, it's noted.
+
+## Build & run
+
+- **Build system:** CMake. On Windows the default generator is MSVC (Visual Studio 2022); on Linux/macOS use Ninja or Make; on Android/iOS/WASM see the platform docs.
+- **Generate**:
+  - Windows: `cmake -B build` (default generator is MSVC; creates `build/DAS.sln`)
+  - Linux/macOS: `cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release` (or omit `-G Ninja` to use the system default)
+- **Build:** `cmake --build build --config Release -j 64 -- /nodeReuse:false` (the `/nodeReuse:false` is MSBuild-only; drop it on Ninja/Make)
+- **Compiler binary:**
+  - Windows MSVC (multi-config): `bin/Release/daslang.exe`
+  - Linux/macOS (single-config): `build/daslang`
+- **Live-reload host:** `bin/Release/daslang-live.exe` (Windows) / `build/daslang-live` (Linux/macOS) — same script runs in both; see `utils/daslang-live/main.cpp`
+- **Run a script:** `<daslang-binary> path/to/script.das`
+- **Compile-only check:** `<daslang-binary> -compile-only path/to/script.das` — compiles without simulation or execution, useful for syntax/type checking without needing a window or GL context. Use `-dry-run` to also simulate (but not execute).
+- **Run tests:** `<daslang-binary> dastest/dastest.das -- --test path/to/test.das`
+- **AOT tests (full):** `cmake --build build --config Release --target test_aot` then `<test_aot-binary> -use-aot dastest/dastest.das -- --use-aot --test tests`. The full binary is `EXCLUDE_FROM_ALL` (~1080 AOT TUs); the default build only makes `test_aot_subset` (tests/language — the per-PR CI gate; `--target run_tests_aot_subset` sweeps it)
+- **IMPORTANT:** When adding a new test directory under `tests/`, register it in `tests/aot/CMakeLists.txt` for AOT compilation. See `skills/aot_testing.md` for the step-by-step pattern. The nightly CI + `preflight --full` run ALL tests with AOT enabled — unregistered test directories cause `error[50101]: AOT link failed` there (per-PR CI won't catch it)
+
+This skill uses `bin/Release/daslang.exe` in examples below (the dominant local-dev case); substitute the right path on other platforms.
+
+## Build timing
+
+- **Builds are slow** — clean builds take **15-25 minutes**, incremental builds take **2-10 minutes** depending on what changed
+- **Always use `timeout: 0`** (no timeout) when running `cmake --build` commands. A build that hasn't finished is not stuck or broken, it's just compiling
+- **Do not assume build failure** from lack of output — MSVC and most generators are silent during compilation and only print when there are warnings/errors or when it finishes
+- For incremental builds after editing a single `.cpp` file, expect ~2-5 minutes. For changes touching headers, expect longer
+- **MSVC `C1001` / `LNK1000` during "Generating code"** (Windows) — link-time codegen (LTCG) choking on a **stale incremental database** (`.ipdb`/`.iobj`) in a long-lived `build/`, *not* a code bug. The line `"no usable IPDB/IOBJ from previous compilation … fall back to full compilation"` on a clean retry confirms it. Fix: clean-rebuild just the offending target — `cmake --build build --target <name> --clean-first` — rather than nuking `build/`. Commonly triggered when a config change (e.g. flipping a `DAS_*_DISABLED` flag) forces a recompile of an object whose stale LTCG state no longer matches.
+
+### Shared OpenSSL cache (Windows/MSVC) — the big first-build lever
+
+On **Windows/MSVC**, the dominant cost of a *fresh* build dir is **dasHV building OpenSSL 3.5.1 from source** (~15 min of the clean build): `modules/dasHV/CMakeLists.txt` defaults `OPENSSL_ROOT_DIR` to `${CMAKE_BINARY_DIR}/openssl` (per build dir), so every new `build*/` and every worktree rebuilds it. The configure prints which path it took — `dasHV: … building 3.5.1 from source` vs `dasHV: using prebuilt OpenSSL <version> (include: <dir>) - skipping source build`.
+
+To build OpenSSL **once and reuse it everywhere**, point it at a shared cache (it's an `IF(NOT OpenSSL_FOUND)` gate — first build populates the dir, all later builds `find_package` → skip):
+- **Env (covers CLI + VS Code):** set `DASLANG_OPENSSL_DIR=%LOCALAPPDATA%/daslang/openssl` once in your environment.
+- **Per-configure:** `cmake … -DOPENSSL_ROOT_DIR=<shared-dir>`.
+
+The default (no env, no flag) stays per-build-dir, so **CI is unchanged** — its lanes use vcpkg (`vcpkg install openssl` + the vcpkg toolchain) or a cached from-source `build-clangcl/openssl` for the same effect. Linux/macOS use the system OpenSSL (brew/apt/mingw sysroot), so this is MSVC-only.
+
+## Debugging runtime crashes
+
+- **Always check the exit code** after running `daslang` — a crash may produce no output, looking like a silent success
+  - Windows / PowerShell: `$LASTEXITCODE`
+  - Bash / zsh (Linux, macOS, Git Bash): `$?`
+- Exit code `-1073741819` (`0xC0000005`) on Windows = **Access Violation** — native crash (segfault). On Linux/macOS the equivalent shows up as exit code `139` (SIGSEGV) or similar. The bug is in C++ bindings or smart-pointer misuse
+- **Don't truncate output** with `head`/`tail` — daslang stack traces and `DAS_GC_BREAK_ON_ID` traces are easily clipped. Capture full output, then `grep` if needed
+- **`options log_infer_passes`** — append at the end of a failing `.das` file to dump per-pass infer activity (which generics got reified, when finalize ran, where lookups missed). Smaller and more targeted than `options log` for template/generic reification bugs. `options log` stays the right tool when you need the final program text
+
+## Build configurations (module flags)
+
+Optional modules are controlled by CMake flags (`DAS_*_DISABLED`). The active configuration lives in `.vscode/settings.json` under `cmake.configureSettings` (the "WIP" block is the active one; others are commented-out presets).
+
+Key flags (defaults are MIXED — see CMakeLists.txt:28-43):
+- Default `OFF` (module ENABLED by default): `DAS_HV_DISABLED` (dasHV — HTTP/WebSocket via libhv), `DAS_GLFW_DISABLED` (GLFW/OpenGL windowing), `DAS_PUGIXML_DISABLED` (XML), `DAS_AUDIO_DISABLED`, `DAS_STBIMAGE_DISABLED`, `DAS_STDDLG_DISABLED`
+- Default `ON` (module DISABLED by default): `DAS_LLVM_DISABLED` (LLVM JIT), `DAS_CLANG_BIND_DISABLED` (Clang bindings), `DAS_SQLITE_DISABLED`
+- dasImgui has no `_DISABLED` toggle — it's an EXTERNAL module: cloned/junctioned into `modules/` (the modules glob absorbs its both-worlds CMakeLists; a `.daspkg_standalone` marker in the dir makes the glob skip it) or loaded at runtime as a `.shared_module` by the DLL-flavor host. The wasm playground binds it the same clone-into-modules way (see `.github/workflows/wasmboy.yml`)
+
+**To change modules:** edit the active `cmake.configureSettings` in `.vscode/settings.json`, then reconfigure. Or pass `-DFLAG=VALUE` to your `cmake -B build ...` command. VSCode CMake Tools will pick up settings changes automatically.
+
+**Documentation generation** (`doc/reflections/das2rst.das`) requires `DAS_HV_DISABLED=OFF` and `DAS_PUGIXML_DISABLED=OFF` (both the default) because it documents all modules. If your local config disabled them, re-enable, rebuild `daslang`, run das2rst, then revert.
+
+## AOT hash mismatches
+
+When AOT fails with `error[50101]: AOT link failed`, the issue is a **semantic hash mismatch** between the generated C++ stubs and runtime. Each generated `.cpp` file has hash comments showing function hashes and dependency hashes. The runtime error also prints the same breakdown. Compare them to find the diverging function or dependency.
+
+For the full debugging workflow, see `skills/aot_hash_desync_debugging.md` (side-by-side SimNode dumps via `options log_nodes`/`log_nodes_aot_hash`, common shapes, C++ debug switches).
+
+The AOT C++ emitter lives in **`daslib/aot_cpp.das`** (the old `src/ast/ast_aot_cpp.cpp` was deleted by commit `581363ebc`). When codegen output diverges, edit `daslib/aot_cpp.das`.

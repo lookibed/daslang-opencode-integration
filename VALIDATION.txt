@@ -1,0 +1,28 @@
+OpenCode/daslang bundle validation — 2026-08-18
+================================================
+
+PASS: 50 OpenCode skills discovered.
+PASS: all skill YAML frontmatter parses; names match directories and OpenCode lowercase-hyphen rules.
+PASS: 7 OpenCode agents discovered (6 specialized subagents + 1 primary daslang agent); agent YAML parses.
+PASS: 42 registered MCP tool definitions found in registry_das.das + registry_cpp.das, plus protocol shutdown = 43 total.
+PASS: no Claude-style mcp__daslang__/mcp__github__/ToolSearch-select syntax remains in the OpenCode adapter resources.
+PASS: project opencode.json JSON parses and contains native daslang MCP, Context7, optional GitHub/dasHerd MCP, LSP, permissions, and supplemental instructions.
+PASS: restore.sh, bootstrap-parse-tools.sh, and opencode-daslang pass bash syntax validation.
+PASS: simulated restore preserved an existing upstream AGENTS.md and left global OpenCode config untouched.
+PASS: simulated launcher resolved a runnable compiler, enabled OPENCODE_EXPERIMENTAL_LSP_TOOL, deep-merged runtime MCP config, and activated GitHub/Context7/dasHerd only when their environment prerequisites were present.
+PASS: installed-layout validator smoke test passed.
+
+Expected runtime prerequisites (checked after installation, not bundled):
+- a runnable daslang compiler built in the full checkout (launcher probes bin/Release, bin, build, build/bin; DASLANG_BIN can override)
+- ast-grep `sg` and built tree-sitter-daslang shared library for 6 parse-aware MCP tools
+- utils/find-dupe runtime + ANTHROPIC_API_KEY for external AI judging
+- utils/internal/das-herd runtime + dasHerd session environment for dasHerd MCP
+- GITHUB_PERSONAL_ACCESS_TOKEN for GitHub MCP
+- CONTEXT7_API_KEY is optional (basic Context7 can run without it)
+
+The broken, non-self-contained compiler binary from the supplied backup was deliberately not installed; it was missing liblibDaScriptDyn.so and liblibDaScriptDyn_runtime.so. The restore process preserves the compiler from the full checkout instead.
+
+The repository modules/ directory was not inspected or bundled, including dasLLAMA.
+
+Validation scope note:
+The OpenCode executable was not present in this execution environment, so validation used current OpenCode documentation/source contracts plus config/YAML/shell/static registry checks and a simulated restore/launcher. Live MCP/LSP handshakes depend on the target checkout and its built runtime dependencies.

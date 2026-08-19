@@ -1,0 +1,72 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "share": "manual",
+  "mcp": {
+    "daslang": {
+      "type": "local",
+      "command": [
+        "./bin/daslang",
+        "utils/mcp/main.das"
+      ],
+      "cwd": ".",
+      "enabled": true,
+      "timeout": 120000
+    },
+    "context7": {
+      "type": "remote",
+      "url": "https://mcp.context7.com/mcp",
+      "enabled": true,
+      "timeout": 20000,
+      "oauth": false
+    },
+    "github": {
+      "type": "remote",
+      "url": "https://api.githubcopilot.com/mcp/",
+      "enabled": false,
+      "oauth": false,
+      "headers": {
+        "Authorization": "Bearer {env:GITHUB_PERSONAL_ACCESS_TOKEN}"
+      },
+      "timeout": 30000
+    },
+    "dasherd": {
+      "type": "local",
+      "command": [
+        "./bin/daslang",
+        "utils/internal/das-herd/mcp_main.das"
+      ],
+      "cwd": ".",
+      "enabled": false,
+      "timeout": 20000
+    }
+  },
+  "lsp": {
+    "daslang": {
+      "command": [
+        "python3",
+        "utils/lsp/lsp_supervisor.py"
+      ],
+      "extensions": [
+        ".das"
+      ],
+      "initialization": {
+        "compiler": "bin/daslang"
+      }
+    },
+    "pyright": {
+      "disabled": true
+    }
+  },
+  "permission": {
+    "skill": "allow",
+    "lsp": "allow",
+    "daslang_*": "allow",
+    "context7_*": "allow",
+    "github_*": "allow",
+    "task": "allow",
+    "dasherd_*": "allow"
+  },
+  "instructions": [
+    ".opencode/instructions/daslang-opencode.md"
+  ]
+}
