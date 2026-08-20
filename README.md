@@ -1,7 +1,20 @@
-OpenCode-native daslang integration bundle
-==========================================
-Created from the supplied WSL2 backup and adapted for current OpenCode behavior.
-Date: 2026-08-18
+# OpenCode integration for daslang
+
+Project-local OpenCode integration for a full [daslang](https://github.com/GaijinEntertainment/daScript) checkout. It adds OpenCode-native MCP, LSP, skills, agents and a safe launcher without storing credentials or build artefacts.
+
+## Quick install (WSL2 / Ubuntu)
+
+```bash
+git clone https://github.com/<your-user>/daslang-opencode-integration.git
+cd daslang-opencode-integration
+DAS_ROOT=/root/daScript ./restore.sh
+source ~/.nvm/nvm.sh && nvm use default
+"$DAS_ROOT/.opencode/bin/bootstrap-parse-tools"
+"$DAS_ROOT/.opencode/validate.py"
+opencode-daslang
+```
+
+`/root/daScript` must be a full checkout with a runnable `daslang` compiler.
 
 What was fixed
 --------------
